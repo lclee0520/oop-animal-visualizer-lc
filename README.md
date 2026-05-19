@@ -6,8 +6,8 @@
 
 | | URL |
 |---|---|
-| 배포 URL | https://your-project.vercel.app |
-| GitHub | https://github.com/your-id/your-repo |
+| 배포 URL | [https://your-project.vercel.app](https://oop-animal-visualizer-lc.vercel.app/) |
+| GitHub | [https://github.com/your-id/your-repo](https://github.com/lclee0520/oop-animal-visualizer-lc) |
 
 ## 📌 개요
 
