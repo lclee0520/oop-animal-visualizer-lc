@@ -1,0 +1,845 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>동물 도감 OOP 계층 시각화</title>
+  <script src="https://cdn.tailwindcss.com"></script>
+  <script src="https://d3js.org/d3.v7.min.js"></script>
+  <style>
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+
+    .link {
+      fill: none;
+      stroke: #1f2937;
+      stroke-width: 1.8;
+    }
+    .link.highlighted {
+      stroke: #f59e0b;
+      stroke-width: 2.5;
+      opacity: 0.9;
+    }
+
+    .node-group { cursor: pointer; }
+    .node-rect { transition: filter 0.15s; }
+    .node-group:hover .node-rect { filter: brightness(1.35); }
+    .node-group.selected .node-rect { stroke-width: 2.5 !important; filter: brightness(1.5); }
+
+    /* Node type colors */
+    .type-abstract .node-rect { fill: #1e0a3c; stroke: #7c3aed; stroke-width: 1.5; }
+    .type-base     .node-rect { fill: #0f172a; stroke: #4f46e5; stroke-width: 1.5; }
+    .type-mid      .node-rect { fill: #022c22; stroke: #0d9488; stroke-width: 1.5; }
+    .type-leaf     .node-rect { fill: #2c1000; stroke: #f59e0b; stroke-width: 1.5; }
+
+    /* Scrollbar */
+    #info-panel::-webkit-scrollbar { width: 5px; }
+    #info-panel::-webkit-scrollbar-track { background: #111827; }
+    #info-panel::-webkit-scrollbar-thumb { background: #374151; border-radius: 3px; }
+
+    @keyframes fadeSlideIn {
+      from { opacity: 0; transform: translateX(-6px); }
+      to   { opacity: 1; transform: translateX(0); }
+    }
+    .anim-item {
+      animation: fadeSlideIn 0.3s ease forwards;
+      animation-delay: calc(var(--i) * 0.06s);
+      opacity: 0;
+    }
+
+    @keyframes pulse-glow {
+      0%, 100% { box-shadow: 0 0 6px 2px rgba(245,158,11,0.3); }
+      50%       { box-shadow: 0 0 12px 4px rgba(245,158,11,0.5); }
+    }
+    .leaf-glow { animation: pulse-glow 2.5s ease-in-out infinite; }
+  </style>
+</head>
+<body class="bg-gray-950 text-white h-screen flex flex-col overflow-hidden">
+
+<!-- ── Header ── -->
+<header class="bg-gray-900 border-b border-gray-800 px-4 py-2 flex items-center justify-between flex-shrink-0 z-10 gap-4">
+  <div>
+    <h1 class="text-base font-bold text-white leading-tight">🧬 생물 분류 OOP 계층 시각화</h1>
+    <p class="text-xs text-gray-500">자료구조 과제 2 — OrganismADT 기반 다형성 인터랙션 데모</p>
+  </div>
+  <div class="flex items-center gap-4 text-xs text-gray-400 flex-wrap">
+    <div class="flex items-center gap-1.5"><span class="w-3 h-3 rounded-sm bg-purple-950 border border-purple-500 inline-block"></span>Abstract ADT</div>
+    <div class="flex items-center gap-1.5"><span class="w-3 h-3 rounded-sm bg-indigo-950 border border-indigo-500 inline-block"></span>Base Class</div>
+    <div class="flex items-center gap-1.5"><span class="w-3 h-3 rounded-sm bg-teal-950  border border-teal-500  inline-block"></span>Class</div>
+    <div class="flex items-center gap-1.5"><span class="w-3 h-3 rounded-sm bg-orange-950 border border-amber-500 inline-block"></span>Instance</div>
+    <div class="text-gray-600 hidden md:block">클릭: 상세보기 | 스크롤: 확대/축소 | 드래그: 이동</div>
+  </div>
+</header>
+
+<!-- ── Main layout ── -->
+<div class="flex flex-1 overflow-hidden">
+
+  <!-- Tree panel -->
+  <div id="tree-panel" class="flex-1 relative overflow-hidden bg-gray-950">
+    <svg id="tree-svg" class="w-full h-full"></svg>
+    <!-- Zoom controls -->
+    <div class="absolute bottom-4 right-4 flex flex-col gap-1 z-10">
+      <button id="btn-zoom-in"    class="w-8 h-8 bg-gray-800 hover:bg-gray-700 border border-gray-700 rounded text-white text-xl font-mono flex items-center justify-center transition-colors">+</button>
+      <button id="btn-zoom-out"   class="w-8 h-8 bg-gray-800 hover:bg-gray-700 border border-gray-700 rounded text-white text-xl font-mono flex items-center justify-center transition-colors">−</button>
+      <button id="btn-zoom-reset" class="w-8 h-8 bg-gray-800 hover:bg-gray-700 border border-gray-700 rounded text-white text-xs  flex items-center justify-center transition-colors" title="화면 맞추기">⊡</button>
+    </div>
+    <!-- Hint -->
+    <div class="absolute top-3 left-3 text-xs text-gray-700 pointer-events-none">
+      노드를 클릭하면 다형성 실행 결과를 확인할 수 있습니다
+    </div>
+  </div>
+
+  <!-- Info panel -->
+  <div id="info-panel" class="w-[380px] flex-shrink-0 bg-gray-900 border-l border-gray-800 overflow-y-auto">
+    <!-- Default state -->
+    <div id="info-empty" class="flex flex-col items-center justify-center h-full text-center p-8">
+      <div class="text-6xl mb-4 opacity-40">🌿</div>
+      <p class="text-gray-500 font-semibold text-sm">클래스를 클릭하세요</p>
+      <p class="text-gray-600 text-xs mt-2 leading-relaxed">
+        계층 트리의 노드를 클릭하면<br>
+        해당 클래스의 OOP 정보와<br>
+        <span class="text-amber-700">다형성 실행 결과</span>를 볼 수 있습니다.
+      </p>
+      <div class="mt-6 text-xs text-gray-700 space-y-1">
+        <p>🔴 빨간 점 = 오버라이딩 발생</p>
+        <p>🟡 노란 테두리 = Leaf Instance</p>
+        <p>🟡 선 강조 = 상속 경로</p>
+      </div>
+    </div>
+    <!-- Content -->
+    <div id="info-content" class="hidden p-5 space-y-5"></div>
+  </div>
+
+</div>
+
+<script>
+// ================================================================
+// 1. TREE DATA
+// ================================================================
+const treeData = {
+  name:"OrganismADT", type:"abstract",
+  info:{
+    emoji:"🔬", subtitle:"추상 기본 클래스 (Abstract ADT)",
+    desc:"모든 생물 클래스의 최상위 ADT. survive()와 show_encyclopedia_info()를 추상 메서드로 선언해 모든 하위 클래스가 반드시 구현하도록 강제합니다.",
+    attrs:["+name","+traits"],
+    overrides:[], chain:[], enc:null
+  },
+  children:[{
+    name:"Kingdom", type:"base",
+    info:{
+      emoji:"🌍", subtitle:"왕국 기반 클래스 (Base Class)",
+      desc:"OrganismADT를 구체화한 기반 클래스. __name(private)과 _traits(protected)로 캡슐화하고 survive()·show_encyclopedia_info()를 처음 구현합니다.",
+      attrs:["-__name (private)","#_traits (protected)"],
+      overrides:["survive()","show_encyclopedia_info()"],
+      chain:[{l:"Kingdom",t:"기본적인 생명 활동 유지",c:"#4f46e5"}],
+      enc:null
+    },
+    children:[{
+      name:"Animalia", type:"mid",
+      info:{
+        emoji:"🐾", subtitle:"동물계 (Animalia)",
+        desc:"동물계. survive()를 오버라이딩하여 종속영양(유기물 섭취) 생존 방식을 구체화합니다.",
+        attrs:["동물계 (종속영양)"],
+        overrides:["survive()"],
+        chain:[
+          {l:"Kingdom",t:"기본적인 생명 활동 유지",c:"#4f46e5"},
+          {l:"Animalia",t:"유기물을 섭취하여 에너지를 얻음",c:"#0d9488"}
+        ],
+        enc:null
+      },
+      children:[{
+        name:"Chordata", type:"mid",
+        info:{
+          emoji:"🦴", subtitle:"척삭동물문 (Chordata)",
+          desc:"척삭동물문. traits에 척삭 특성을 추가하지만 survive()는 오버라이딩하지 않아 Animalia의 survive()를 그대로 상속합니다.",
+          attrs:["척삭동물문 (척삭 보유)"],
+          overrides:[],
+          chain:[
+            {l:"Kingdom",t:"기본적인 생명 활동 유지",c:"#4f46e5"},
+            {l:"Animalia",t:"유기물을 섭취하여 에너지를 얻음",c:"#0d9488"}
+          ],
+          enc:null
+        },
+        children:[
+          // ── Mammalia branch
+          {
+            name:"Mammalia", type:"mid",
+            info:{
+              emoji:"🦁", subtitle:"포유강 (Mammalia)",
+              desc:"포유강. survive()를 오버라이딩하여 '젖으로 새끼 양육'이라는 포유류 고유 특성을 super().survive() 체인으로 추가합니다.",
+              attrs:["포유강 (젖샘 및 털 보유)"],
+              overrides:["survive()"],
+              chain:[
+                {l:"Kingdom",t:"기본적인 생명 활동 유지",c:"#4f46e5"},
+                {l:"Animalia",t:"유기물을 섭취하여 에너지를 얻음",c:"#0d9488"},
+                {l:"Mammalia",t:"및 젖으로 새끼 양육",c:"#7c3aed"}
+              ],
+              enc:null
+            },
+            children:[
+              // Carnivora
+              {
+                name:"Carnivora", type:"mid",
+                info:{
+                  emoji:"🦷", subtitle:"식육목 (Carnivora)",
+                  desc:"식육목. survive()를 오버라이딩하지 않아 Mammalia의 survive()를 상속합니다.",
+                  attrs:["식육목 (발달된 송곳니)"],
+                  overrides:[],
+                  chain:[
+                    {l:"Kingdom",t:"기본적인 생명 활동 유지",c:"#4f46e5"},
+                    {l:"Animalia",t:"유기물을 섭취하여 에너지를 얻음",c:"#0d9488"},
+                    {l:"Mammalia",t:"및 젖으로 새끼 양육",c:"#7c3aed"}
+                  ],
+                  enc:null
+                },
+                children:[
+                  // Canidae
+                  {
+                    name:"Canidae", type:"mid",
+                    info:{
+                      emoji:"🐕", subtitle:"개과 (Canidae)",
+                      desc:"개과. 발톱을 숨길 수 없는 특징을 가집니다.",
+                      attrs:["개과 (발톱을 숨길 수 없음)"],
+                      overrides:[],
+                      chain:[
+                        {l:"Kingdom",t:"기본적인 생명 활동 유지",c:"#4f46e5"},
+                        {l:"Animalia",t:"유기물을 섭취하여 에너지를 얻음",c:"#0d9488"},
+                        {l:"Mammalia",t:"및 젖으로 새끼 양육",c:"#7c3aed"}
+                      ],
+                      enc:null
+                    },
+                    children:[{
+                      name:"Canis", type:"mid",
+                      info:{
+                        emoji:"🐺", subtitle:"개속 (Canis)",
+                        desc:"개속. survive()를 오버라이딩하여 무리 사냥으로 생존율을 높이는 전략을 추가합니다.",
+                        attrs:["개속 (사회적 사냥 방식, 특정 골격 구조)"],
+                        overrides:["survive()"],
+                        chain:[
+                          {l:"Kingdom",t:"기본적인 생명 활동 유지",c:"#4f46e5"},
+                          {l:"Animalia",t:"유기물을 섭취하여 에너지를 얻음",c:"#0d9488"},
+                          {l:"Mammalia",t:"및 젖으로 새끼 양육",c:"#7c3aed"},
+                          {l:"Canis",t:"및 무리 사냥으로 생존율 증가",c:"#d97706"}
+                        ],
+                        enc:null
+                      },
+                      children:[{
+                        name:"Wolf", type:"leaf",
+                        info:{
+                          emoji:"🐺", subtitle:"회색늑대 (Canis lupus)",
+                          desc:"show_encyclopedia_info()를 오버라이딩하여 하울링 통신 특이사항을 추가합니다.",
+                          attrs:["회색늑대종 (최상위 포식자)"],
+                          overrides:["show_encyclopedia_info()"],
+                          chain:[
+                            {l:"Kingdom",t:"기본적인 생명 활동 유지",c:"#4f46e5"},
+                            {l:"Animalia",t:"유기물을 섭취하여 에너지를 얻음",c:"#0d9488"},
+                            {l:"Mammalia",t:"및 젖으로 새끼 양육",c:"#7c3aed"},
+                            {l:"Canis",t:"및 무리 사냥으로 생존율 증가",c:"#d97706"}
+                          ],
+                          enc:{
+                            traits:["동물계 (종속영양)","척삭동물문 (척삭 보유)","포유강 (젖샘 및 털 보유)","식육목 (발달된 송곳니)","개과 (발톱을 숨길 수 없음)","개속 (사회적 사냥 방식, 특정 골격 구조)","회색늑대종 (최상위 포식자)"],
+                            special:"울음소리(하울링)로 무리 간 통신"
+                          }
+                        }
+                      }]
+                    }]
+                  },
+                  // Felidae
+                  {
+                    name:"Felidae", type:"mid",
+                    info:{
+                      emoji:"🐱", subtitle:"고양이과 (Felidae)",
+                      desc:"고양이과. 수축 가능한 발톱이 특징입니다.",
+                      attrs:["고양이과 (수축 가능한 발톱)"],
+                      overrides:[],
+                      chain:[
+                        {l:"Kingdom",t:"기본적인 생명 활동 유지",c:"#4f46e5"},
+                        {l:"Animalia",t:"유기물을 섭취하여 에너지를 얻음",c:"#0d9488"},
+                        {l:"Mammalia",t:"및 젖으로 새끼 양육",c:"#7c3aed"}
+                      ],
+                      enc:null
+                    },
+                    children:[
+                      {
+                        name:"Felis", type:"mid",
+                        info:{
+                          emoji:"🐈", subtitle:"고양이속 (Felis)",
+                          desc:"고양이속. 포효 불가, 소형 포식자. survive()를 오버라이딩하여 단독 매복 사냥 전략을 추가합니다.",
+                          attrs:["고양이속 (포효 불가, 소형 포식자)"],
+                          overrides:["survive()"],
+                          chain:[
+                            {l:"Kingdom",t:"기본적인 생명 활동 유지",c:"#4f46e5"},
+                            {l:"Animalia",t:"유기물을 섭취하여 에너지를 얻음",c:"#0d9488"},
+                            {l:"Mammalia",t:"및 젖으로 새끼 양육",c:"#7c3aed"},
+                            {l:"Felis",t:"및 단독 매복 사냥",c:"#d97706"}
+                          ],
+                          enc:null
+                        },
+                        children:[{
+                          name:"Cat", type:"leaf",
+                          info:{
+                            emoji:"🐱", subtitle:"고양이 (Felis catus)",
+                            desc:"show_encyclopedia_info()를 오버라이딩하여 야간 시력·낙하 내성 특이사항을 추가합니다.",
+                            attrs:["고양이종 (인간과 공생 관계)"],
+                            overrides:["show_encyclopedia_info()"],
+                            chain:[
+                              {l:"Kingdom",t:"기본적인 생명 활동 유지",c:"#4f46e5"},
+                              {l:"Animalia",t:"유기물을 섭취하여 에너지를 얻음",c:"#0d9488"},
+                              {l:"Mammalia",t:"및 젖으로 새끼 양육",c:"#7c3aed"},
+                              {l:"Felis",t:"및 단독 매복 사냥",c:"#d97706"}
+                            ],
+                            enc:{
+                              traits:["동물계 (종속영양)","척삭동물문 (척삭 보유)","포유강 (젖샘 및 털 보유)","식육목 (발달된 송곳니)","고양이과 (수축 가능한 발톱)","고양이속 (포효 불가, 소형 포식자)","고양이종 (인간과 공생 관계)"],
+                              special:"야간 시력이 뛰어나며 높은 곳에서의 낙하에 강함"
+                            }
+                          }
+                        }]
+                      },
+                      {
+                        name:"Panthera", type:"mid",
+                        info:{
+                          emoji:"🐆", subtitle:"표범속 (Panthera)",
+                          desc:"표범속. Felis와 달리 포효 가능한 대형 포식자. survive()를 오버라이딩하여 단독 기습 사냥 전략을 추가합니다. 다형성: Felis.survive()와 같은 레벨인데 결과가 다릅니다.",
+                          attrs:["표범속 (강력한 턱 근육 및 대형 체구)"],
+                          overrides:["survive()"],
+                          chain:[
+                            {l:"Kingdom",t:"기본적인 생명 활동 유지",c:"#4f46e5"},
+                            {l:"Animalia",t:"유기물을 섭취하여 에너지를 얻음",c:"#0d9488"},
+                            {l:"Mammalia",t:"및 젖으로 새끼 양육",c:"#7c3aed"},
+                            {l:"Panthera",t:"및 단독 기습 사냥",c:"#d97706"}
+                          ],
+                          enc:null
+                        },
+                        children:[{
+                          name:"Tiger", type:"leaf",
+                          info:{
+                            emoji:"🐯", subtitle:"호랑이 (Panthera tigris)",
+                            desc:"show_encyclopedia_info()를 오버라이딩하여 수영 및 체중 특이사항을 추가합니다.",
+                            attrs:["호랑이종 (줄무늬 위장으로 은밀한 접근)"],
+                            overrides:["show_encyclopedia_info()"],
+                            chain:[
+                              {l:"Kingdom",t:"기본적인 생명 활동 유지",c:"#4f46e5"},
+                              {l:"Animalia",t:"유기물을 섭취하여 에너지를 얻음",c:"#0d9488"},
+                              {l:"Mammalia",t:"및 젖으로 새끼 양육",c:"#7c3aed"},
+                              {l:"Panthera",t:"및 단독 기습 사냥",c:"#d97706"}
+                            ],
+                            enc:{
+                              traits:["동물계 (종속영양)","척삭동물문 (척삭 보유)","포유강 (젖샘 및 털 보유)","식육목 (발달된 송곳니)","고양이과 (수축 가능한 발톱)","표범속 (강력한 턱 근육 및 대형 체구)","호랑이종 (줄무늬 위장으로 은밀한 접근)"],
+                              special:"고양잇과 중 유일하게 수영을 즐기며 최대 300kg 체중"
+                            }
+                          }
+                        }]
+                      }
+                    ]
+                  },
+                  // Ursidae
+                  {
+                    name:"Ursidae", type:"mid",
+                    info:{
+                      emoji:"🐻", subtitle:"곰과 (Ursidae)",
+                      desc:"곰과. 크고 튼튼한 몸집과 짧은 꼬리가 특징입니다.",
+                      attrs:["곰과 (크고 튼튼한 몸집과 짧은 꼬리)"],
+                      overrides:[],
+                      chain:[
+                        {l:"Kingdom",t:"기본적인 생명 활동 유지",c:"#4f46e5"},
+                        {l:"Animalia",t:"유기물을 섭취하여 에너지를 얻음",c:"#0d9488"},
+                        {l:"Mammalia",t:"및 젖으로 새끼 양육",c:"#7c3aed"}
+                      ],
+                      enc:null
+                    },
+                    children:[{
+                      name:"Ursus", type:"mid",
+                      info:{
+                        emoji:"🐻", subtitle:"곰속 (Ursus)",
+                        desc:"곰속. 단독 생활 위주. survive()를 오버라이딩하여 강력한 후각 기반 먹이 탐색을 추가합니다.",
+                        attrs:["곰속 (단독 생활 위주)"],
+                        overrides:["survive()"],
+                        chain:[
+                          {l:"Kingdom",t:"기본적인 생명 활동 유지",c:"#4f46e5"},
+                          {l:"Animalia",t:"유기물을 섭취하여 에너지를 얻음",c:"#0d9488"},
+                          {l:"Mammalia",t:"및 젖으로 새끼 양육",c:"#7c3aed"},
+                          {l:"Ursus",t:"및 강력한 후각을 이용한 먹이 탐색",c:"#d97706"}
+                        ],
+                        enc:null
+                      },
+                      children:[{
+                        name:"PolarBear", type:"leaf",
+                        info:{
+                          emoji:"🐻‍❄️", subtitle:"북극곰 (Ursus maritimus)",
+                          desc:"show_encyclopedia_info()를 오버라이딩하여 검은 피부·투명한 털 특이사항을 추가합니다.",
+                          attrs:["북극곰종 (해양 포유류로 분류)"],
+                          overrides:["show_encyclopedia_info()"],
+                          chain:[
+                            {l:"Kingdom",t:"기본적인 생명 활동 유지",c:"#4f46e5"},
+                            {l:"Animalia",t:"유기물을 섭취하여 에너지를 얻음",c:"#0d9488"},
+                            {l:"Mammalia",t:"및 젖으로 새끼 양육",c:"#7c3aed"},
+                            {l:"Ursus",t:"및 강력한 후각을 이용한 먹이 탐색",c:"#d97706"}
+                          ],
+                          enc:{
+                            traits:["동물계 (종속영양)","척삭동물문 (척삭 보유)","포유강 (젖샘 및 털 보유)","식육목 (발달된 송곳니)","곰과 (크고 튼튼한 몸집과 짧은 꼬리)","곰속 (단독 생활 위주)","북극곰종 (해양 포유류로 분류)"],
+                            special:"검은 피부와 투명한 털을 가져 열 흡수에 유리함"
+                          }
+                        }
+                      }]
+                    }]
+                  }
+                ]
+              },
+              // Artiodactyla
+              {
+                name:"Artiodactyla", type:"mid",
+                info:{
+                  emoji:"🦬", subtitle:"우제목 (Artiodactyla)",
+                  desc:"우제목. 발굽 또는 지느러미발을 가집니다. survive()를 오버라이딩하지 않아 Mammalia의 survive()를 상속합니다.",
+                  attrs:["우제목 (발굽 또는 지느러미발 보유)"],
+                  overrides:[],
+                  chain:[
+                    {l:"Kingdom",t:"기본적인 생명 활동 유지",c:"#4f46e5"},
+                    {l:"Animalia",t:"유기물을 섭취하여 에너지를 얻음",c:"#0d9488"},
+                    {l:"Mammalia",t:"및 젖으로 새끼 양육",c:"#7c3aed"}
+                  ],
+                  enc:null
+                },
+                children:[{
+                  name:"Cetacea", type:"mid",
+                  info:{
+                    emoji:"🐋", subtitle:"고래하목 (Cetacea)",
+                    desc:"고래하목. 완전 수생 포유류. survive()를 오버라이딩하여 수중 생활 적응을 추가합니다.",
+                    attrs:["고래하목 (완전 수생 포유류)"],
+                    overrides:["survive()"],
+                    chain:[
+                      {l:"Kingdom",t:"기본적인 생명 활동 유지",c:"#4f46e5"},
+                      {l:"Animalia",t:"유기물을 섭취하여 에너지를 얻음",c:"#0d9488"},
+                      {l:"Mammalia",t:"및 젖으로 새끼 양육",c:"#7c3aed"},
+                      {l:"Cetacea",t:"및 수중 생활에 최적화된 유선형 신체",c:"#d97706"}
+                    ],
+                    enc:null
+                  },
+                  children:[{
+                    name:"Delphinidae", type:"mid",
+                    info:{
+                      emoji:"🐬", subtitle:"돌고래과 (Delphinidae)",
+                      desc:"돌고래과. 반향정위로 먹이를 탐색합니다.",
+                      attrs:["돌고래과 (반향정위로 먹이 탐색)"],
+                      overrides:[],
+                      chain:[
+                        {l:"Kingdom",t:"기본적인 생명 활동 유지",c:"#4f46e5"},
+                        {l:"Animalia",t:"유기물을 섭취하여 에너지를 얻음",c:"#0d9488"},
+                        {l:"Mammalia",t:"및 젖으로 새끼 양육",c:"#7c3aed"},
+                        {l:"Cetacea",t:"및 수중 생활에 최적화된 유선형 신체",c:"#d97706"}
+                      ],
+                      enc:null
+                    },
+                    children:[{
+                      name:"Tursiops", type:"mid",
+                      info:{
+                        emoji:"🐬", subtitle:"큰돌고래속 (Tursiops)",
+                        desc:"큰돌고래속. 고도의 사회적 지능 보유. survive()를 오버라이딩하여 무리 협동 어군 몰이를 추가합니다.",
+                        attrs:["큰돌고래속 (고도의 사회적 지능)"],
+                        overrides:["survive()"],
+                        chain:[
+                          {l:"Kingdom",t:"기본적인 생명 활동 유지",c:"#4f46e5"},
+                          {l:"Animalia",t:"유기물을 섭취하여 에너지를 얻음",c:"#0d9488"},
+                          {l:"Mammalia",t:"및 젖으로 새끼 양육",c:"#7c3aed"},
+                          {l:"Cetacea",t:"및 수중 생활에 최적화된 유선형 신체",c:"#d97706"},
+                          {l:"Tursiops",t:"및 무리 협동으로 어군 몰이 사냥",c:"#ec4899"}
+                        ],
+                        enc:null
+                      },
+                      children:[{
+                        name:"Dolphin", type:"leaf",
+                        info:{
+                          emoji:"🐬", subtitle:"큰돌고래 (Tursiops truncatus)",
+                          desc:"show_encyclopedia_info()를 오버라이딩하여 자기 인식 능력·도구 사용 특이사항을 추가합니다.",
+                          attrs:["큰돌고래종 (인간과의 상호작용으로 유명)"],
+                          overrides:["show_encyclopedia_info()"],
+                          chain:[
+                            {l:"Kingdom",t:"기본적인 생명 활동 유지",c:"#4f46e5"},
+                            {l:"Animalia",t:"유기물을 섭취하여 에너지를 얻음",c:"#0d9488"},
+                            {l:"Mammalia",t:"및 젖으로 새끼 양육",c:"#7c3aed"},
+                            {l:"Cetacea",t:"및 수중 생활에 최적화된 유선형 신체",c:"#d97706"},
+                            {l:"Tursiops",t:"및 무리 협동으로 어군 몰이 사냥",c:"#ec4899"}
+                          ],
+                          enc:{
+                            traits:["동물계 (종속영양)","척삭동물문 (척삭 보유)","포유강 (젖샘 및 털 보유)","우제목 (발굽 또는 지느러미발 보유)","고래하목 (완전 수생 포유류)","돌고래과 (반향정위로 먹이 탐색)","큰돌고래속 (고도의 사회적 지능)","큰돌고래종 (인간과의 상호작용으로 유명)"],
+                            special:"자기 인식 능력 보유, 도구 사용이 관찰된 소수 동물 중 하나"
+                          }
+                        }
+                      }]
+                    }]
+                  }]
+                }]
+              },
+              // Primates
+              {
+                name:"Primates", type:"mid",
+                info:{
+                  emoji:"🦧", subtitle:"영장목 (Primates)",
+                  desc:"영장목. 입체 시각과 발달된 뇌가 특징입니다.",
+                  attrs:["영장목 (입체 시각 및 발달된 뇌)"],
+                  overrides:[],
+                  chain:[
+                    {l:"Kingdom",t:"기본적인 생명 활동 유지",c:"#4f46e5"},
+                    {l:"Animalia",t:"유기물을 섭취하여 에너지를 얻음",c:"#0d9488"},
+                    {l:"Mammalia",t:"및 젖으로 새끼 양육",c:"#7c3aed"}
+                  ],
+                  enc:null
+                },
+                children:[{
+                  name:"Hominidae", type:"mid",
+                  info:{
+                    emoji:"🦍", subtitle:"사람과 (Hominidae)",
+                    desc:"사람과. 꼬리 없음, 큰 뇌. survive()를 오버라이딩하여 도구 사용 능력을 추가합니다.",
+                    attrs:["사람과 (꼬리가 없고 큰 뇌)"],
+                    overrides:["survive()"],
+                    chain:[
+                      {l:"Kingdom",t:"기본적인 생명 활동 유지",c:"#4f46e5"},
+                      {l:"Animalia",t:"유기물을 섭취하여 에너지를 얻음",c:"#0d9488"},
+                      {l:"Mammalia",t:"및 젖으로 새끼 양육",c:"#7c3aed"},
+                      {l:"Hominidae",t:"및 도구 사용으로 환경 적응",c:"#d97706"}
+                    ],
+                    enc:null
+                  },
+                  children:[{
+                    name:"Homo", type:"mid",
+                    info:{
+                      emoji:"🧠", subtitle:"사람속 (Homo)",
+                      desc:"사람속. 고도의 언어와 추상적 사고 능력. survive()를 오버라이딩하여 사회적 협력과 기술 문명을 추가합니다.",
+                      attrs:["사람속 (고도의 언어 및 추상적 사고)"],
+                      overrides:["survive()"],
+                      chain:[
+                        {l:"Kingdom",t:"기본적인 생명 활동 유지",c:"#4f46e5"},
+                        {l:"Animalia",t:"유기물을 섭취하여 에너지를 얻음",c:"#0d9488"},
+                        {l:"Mammalia",t:"및 젖으로 새끼 양육",c:"#7c3aed"},
+                        {l:"Hominidae",t:"및 도구 사용으로 환경 적응",c:"#d97706"},
+                        {l:"Homo",t:"및 사회적 협력과 기술 문명으로 생존",c:"#ec4899"}
+                      ],
+                      enc:null
+                    },
+                    children:[{
+                      name:"Human", type:"leaf",
+                      info:{
+                        emoji:"👤", subtitle:"사람 (Homo sapiens)",
+                        desc:"show_encyclopedia_info()를 오버라이딩하여 언어·문자·기술을 통한 지식 축적 특이사항을 추가합니다.",
+                        attrs:["호모 사피엔스 (현생 인류, 지구 전역 서식)"],
+                        overrides:["show_encyclopedia_info()"],
+                        chain:[
+                          {l:"Kingdom",t:"기본적인 생명 활동 유지",c:"#4f46e5"},
+                          {l:"Animalia",t:"유기물을 섭취하여 에너지를 얻음",c:"#0d9488"},
+                          {l:"Mammalia",t:"및 젖으로 새끼 양육",c:"#7c3aed"},
+                          {l:"Hominidae",t:"및 도구 사용으로 환경 적응",c:"#d97706"},
+                          {l:"Homo",t:"및 사회적 협력과 기술 문명으로 생존",c:"#ec4899"}
+                        ],
+                        enc:{
+                          traits:["동물계 (종속영양)","척삭동물문 (척삭 보유)","포유강 (젖샘 및 털 보유)","영장목 (입체 시각 및 발달된 뇌)","사람과 (꼬리가 없고 큰 뇌)","사람속 (고도의 언어 및 추상적 사고)","호모 사피엔스 (현생 인류, 지구 전역 서식)"],
+                          special:"언어·문자·기술을 통해 지식을 축적하며 생태계 최상위 영향력 보유"
+                        }
+                      }
+                    }]
+                  }]
+                }]
+              }
+            ]
+          },
+          // ── Aves branch
+          {
+            name:"Aves", type:"mid",
+            info:{
+              emoji:"🦅", subtitle:"조류강 (Aves)",
+              desc:"조류강. 깃털과 날개를 보유. survive()를 오버라이딩하여 비행을 통한 먹이 탐색을 추가합니다. Mammalia.survive()와 다른 결과가 나오는 다형성 핵심 예시입니다.",
+              attrs:["조류강 (깃털 및 날개 보유)"],
+              overrides:["survive()"],
+              chain:[
+                {l:"Kingdom",t:"기본적인 생명 활동 유지",c:"#4f46e5"},
+                {l:"Animalia",t:"유기물을 섭취하여 에너지를 얻음",c:"#0d9488"},
+                {l:"Aves",t:"및 비행을 통한 먹이 탐색",c:"#7c3aed"}
+              ],
+              enc:null
+            },
+            children:[{
+              name:"Accipitriformes", type:"mid",
+              info:{
+                emoji:"🦅", subtitle:"수리목 (Accipitriformes)",
+                desc:"수리목. 굽은 부리와 날카로운 발톱이 특징입니다.",
+                attrs:["수리목 (굽은 부리와 발톱)"],
+                overrides:[],
+                chain:[
+                  {l:"Kingdom",t:"기본적인 생명 활동 유지",c:"#4f46e5"},
+                  {l:"Animalia",t:"유기물을 섭취하여 에너지를 얻음",c:"#0d9488"},
+                  {l:"Aves",t:"및 비행을 통한 먹이 탐색",c:"#7c3aed"}
+                ],
+                enc:null
+              },
+              children:[{
+                name:"Accipitridae", type:"mid",
+                info:{
+                  emoji:"🦅", subtitle:"수리과 (Accipitridae)",
+                  desc:"수리과. 넓은 날개로 열 기류를 타며 활공합니다.",
+                  attrs:["수리과 (넓은 날개로 활공)"],
+                  overrides:[],
+                  chain:[
+                    {l:"Kingdom",t:"기본적인 생명 활동 유지",c:"#4f46e5"},
+                    {l:"Animalia",t:"유기물을 섭취하여 에너지를 얻음",c:"#0d9488"},
+                    {l:"Aves",t:"및 비행을 통한 먹이 탐색",c:"#7c3aed"}
+                  ],
+                  enc:null
+                },
+                children:[{
+                  name:"Aquila", type:"mid",
+                  info:{
+                    emoji:"🦅", subtitle:"수리속 (Aquila)",
+                    desc:"수리속. 고속 강하 사냥이 특기. survive()를 오버라이딩하여 고공 활공 광역 사냥을 추가합니다.",
+                    attrs:["수리속 (고속 강하 사냥)"],
+                    overrides:["survive()"],
+                    chain:[
+                      {l:"Kingdom",t:"기본적인 생명 활동 유지",c:"#4f46e5"},
+                      {l:"Animalia",t:"유기물을 섭취하여 에너지를 얻음",c:"#0d9488"},
+                      {l:"Aves",t:"및 비행을 통한 먹이 탐색",c:"#7c3aed"},
+                      {l:"Aquila",t:"및 고공 활공으로 광역 사냥",c:"#d97706"}
+                    ],
+                    enc:null
+                  },
+                  children:[{
+                    name:"GoldenEagle", type:"leaf",
+                    info:{
+                      emoji:"🦅", subtitle:"검독수리 (Aquila chrysaetos)",
+                      desc:"show_encyclopedia_info()를 오버라이딩하여 급강하 속도와 시력 8배 특이사항을 추가합니다.",
+                      attrs:["검독수리종 (최상위 맹금류)"],
+                      overrides:["show_encyclopedia_info()"],
+                      chain:[
+                        {l:"Kingdom",t:"기본적인 생명 활동 유지",c:"#4f46e5"},
+                        {l:"Animalia",t:"유기물을 섭취하여 에너지를 얻음",c:"#0d9488"},
+                        {l:"Aves",t:"및 비행을 통한 먹이 탐색",c:"#7c3aed"},
+                        {l:"Aquila",t:"및 고공 활공으로 광역 사냥",c:"#d97706"}
+                      ],
+                      enc:{
+                        traits:["동물계 (종속영양)","척삭동물문 (척삭 보유)","조류강 (깃털 및 날개 보유)","수리목 (굽은 부리와 발톱)","수리과 (넓은 날개로 활공)","수리속 (고속 강하 사냥)","검독수리종 (최상위 맹금류)"],
+                        special:"시속 300km 급강하, 시력은 인간의 8배"
+                      }
+                    }
+                  }]
+                }]
+              }]
+            }]
+          }
+        ]
+      }]
+    }]
+  }]
+};
+
+// ================================================================
+// 2. D3 TREE RENDERING
+// ================================================================
+const treePanel = document.getElementById("tree-panel");
+const svg       = d3.select("#tree-svg");
+const g         = svg.append("g");
+
+// Node card dimensions
+const NW = 138, NH = 38;
+
+// Left-to-right tree: nodeSize([vertical-gap-between-nodes, depth-distance])
+const treeLayout = d3.tree().nodeSize([52, 230]);
+const root = d3.hierarchy(treeData);
+treeLayout(root);
+
+// Links (horizontal Bezier, swap x↔y for LR layout)
+const linkGen = d3.linkHorizontal().x(d => d.y).y(d => d.x);
+g.selectAll(".link")
+  .data(root.links())
+  .join("path")
+  .attr("class", "link")
+  .attr("d", linkGen);
+
+// Node groups
+const nodeG = g.selectAll(".node-group")
+  .data(root.descendants())
+  .join("g")
+  .attr("class", d => `node-group type-${d.data.type}${d.data.type==="leaf"?" leaf-node":""}`)
+  .attr("transform", d => `translate(${d.y - NW/2},${d.x - NH/2})`);
+
+// Leaf glow wrapper rect (amber glow)
+nodeG.filter(d => d.data.type === "leaf")
+  .append("rect")
+  .attr("width", NW).attr("height", NH).attr("rx", 7)
+  .attr("fill", "none").attr("stroke", "#f59e0b").attr("stroke-width", 0)
+  .attr("class", "leaf-glow-rect");
+
+// Main card rect
+nodeG.append("rect")
+  .attr("class", "node-rect")
+  .attr("width", NW).attr("height", NH).attr("rx", 6);
+
+// «abstract» label
+nodeG.filter(d => d.data.type === "abstract")
+  .append("text")
+  .attr("x", NW/2).attr("y", 10)
+  .attr("text-anchor","middle")
+  .attr("fill","#a78bfa").attr("font-size","7px")
+  .text("«abstract»");
+
+// Class name text
+nodeG.append("text")
+  .attr("x", NW/2)
+  .attr("y", d => d.data.type === "abstract" ? NH - 10 : NH/2)
+  .attr("text-anchor","middle")
+  .attr("dominant-baseline","central")
+  .attr("fill","white")
+  .attr("font-size", d => d.data.type === "leaf" ? "11px" : "10px")
+  .attr("font-weight", d => d.data.type === "leaf" ? "600" : "400")
+  .text(d => d.data.name);
+
+// Override indicator dot
+nodeG.filter(d => d.data.info.overrides.length > 0)
+  .append("circle")
+  .attr("cx", NW - 9).attr("cy", 9).attr("r", 5)
+  .attr("fill","#ef4444");
+
+nodeG.filter(d => d.data.info.overrides.length > 0)
+  .append("text")
+  .attr("x", NW - 9).attr("y", 9)
+  .attr("text-anchor","middle").attr("dominant-baseline","central")
+  .attr("fill","white").attr("font-size","6.5px").attr("font-weight","bold")
+  .text(d => d.data.info.overrides.length);
+
+// ── Zoom & pan
+const zoom = d3.zoom()
+  .scaleExtent([0.08, 3])
+  .on("zoom", e => g.attr("transform", e.transform));
+svg.call(zoom);
+
+function fitTree() {
+  const b  = g.node().getBBox();
+  const pw = treePanel.clientWidth;
+  const ph = treePanel.clientHeight;
+  const sc = Math.min(pw / (b.width + 80), ph / (b.height + 80)) * 0.92;
+  const tx = pw / 2 - sc * (b.x + b.width  / 2);
+  const ty = ph / 2 - sc * (b.y + b.height / 2);
+  svg.call(zoom.transform, d3.zoomIdentity.translate(tx, ty).scale(sc));
+}
+setTimeout(fitTree, 80);
+
+document.getElementById("btn-zoom-in")   .onclick = () => svg.transition().duration(250).call(zoom.scaleBy, 1.35);
+document.getElementById("btn-zoom-out")  .onclick = () => svg.transition().duration(250).call(zoom.scaleBy, 0.74);
+document.getElementById("btn-zoom-reset").onclick = fitTree;
+
+// ── Click interaction
+nodeG.on("click", (event, d) => {
+  event.stopPropagation();
+  g.selectAll(".node-group").classed("selected", false);
+  g.selectAll(".link").classed("highlighted", false);
+  d3.select(event.currentTarget).classed("selected", true);
+  const ancestors = new Set(d.ancestors());
+  g.selectAll(".link").classed("highlighted", l => ancestors.has(l.source) && ancestors.has(l.target));
+  renderInfo(d.data);
+});
+svg.on("click", () => {
+  g.selectAll(".node-group").classed("selected", false);
+  g.selectAll(".link").classed("highlighted", false);
+  document.getElementById("info-empty").classList.remove("hidden");
+  document.getElementById("info-content").classList.add("hidden");
+});
+
+// ================================================================
+// 3. INFO PANEL RENDERER
+// ================================================================
+const TYPE_STYLE = {
+  abstract: { label:"Abstract ADT",   ring:"border-purple-500", bg:"bg-purple-950", txt:"text-purple-300" },
+  base:     { label:"Base Class",     ring:"border-indigo-500", bg:"bg-indigo-950", txt:"text-indigo-300" },
+  mid:      { label:"Class",          ring:"border-teal-500",   bg:"bg-teal-950",   txt:"text-teal-300"   },
+  leaf:     { label:"Leaf Instance",  ring:"border-amber-500",  bg:"bg-amber-950",  txt:"text-amber-300"  }
+};
+
+function renderInfo(data) {
+  const info = data.info;
+  const ts   = TYPE_STYLE[data.type];
+  const fullSurvive = info.chain.map(c => c.t).join(" ");
+
+  document.getElementById("info-empty").classList.add("hidden");
+  const content = document.getElementById("info-content");
+  content.classList.remove("hidden");
+
+  content.innerHTML = `
+<!-- ── Header card ─────────────────────────────────── -->
+<div class="rounded-lg border ${ts.ring} ${ts.bg} bg-opacity-40 p-4">
+  <div class="flex items-start gap-2">
+    <span class="text-3xl leading-none mt-0.5">${info.emoji}</span>
+    <div class="flex-1 min-w-0">
+      <span class="text-xs ${ts.txt} border ${ts.ring} ${ts.bg} px-2 py-0.5 rounded-full font-mono">${ts.label}</span>
+      <h2 class="text-lg font-bold text-white mt-1 leading-tight">${data.name}</h2>
+      <p class="text-xs text-gray-400">${info.subtitle}</p>
+    </div>
+  </div>
+  <p class="text-xs text-gray-500 mt-3 leading-relaxed">${info.desc}</p>
+</div>
+
+<!-- ── Overrides ─────────────────────────────────────── -->
+<div>
+  <h3 class="text-xs font-semibold text-gray-500 uppercase tracking-wider mb-2">
+    오버라이딩된 메서드
+    ${info.overrides.length
+      ? `<span class="ml-1 bg-red-900 border border-red-700 text-red-300 px-1.5 py-0.5 rounded-full">${info.overrides.length}</span>`
+      : ""}
+  </h3>
+  ${info.overrides.length
+    ? `<div class="flex flex-wrap gap-2">${info.overrides.map(m =>
+        `<span class="text-xs font-mono bg-red-950 border border-red-800 text-red-300 px-2.5 py-1 rounded-md">@Override&nbsp;${m}</span>`
+      ).join("")}</div>`
+    : `<p class="text-xs text-gray-600 italic">이 클래스에서 오버라이딩한 메서드 없음 — 상위 클래스 상속</p>`
+  }
+</div>
+
+<!-- ── survive() chain ───────────────────────────────── -->
+<div>
+  <h3 class="text-xs font-semibold text-gray-500 uppercase tracking-wider mb-2">
+    survive() 다형성 실행 체인
+  </h3>
+  ${info.chain.length === 0
+    ? `<p class="text-xs text-gray-600 italic">abstract — 하위 클래스에서 구현</p>`
+    : `
+  <div class="space-y-2 mb-3">
+    ${info.chain.map((c, i) => `
+      <div class="anim-item flex items-start gap-2.5" style="--i:${i}; border-left:3px solid ${c.c}; padding-left:10px;">
+        <div>
+          <span class="text-xs font-mono font-semibold" style="color:${c.c}">${c.l}</span>
+          <p class="text-xs text-gray-300 leading-snug">${c.t}</p>
+        </div>
+      </div>`).join("")}
+  </div>
+  <div class="bg-gray-950 rounded-lg p-3 border border-gray-800">
+    <p class="text-xs text-gray-500 font-mono mb-1">&gt;&gt;&gt; ${data.name}().survive()</p>
+    <p class="text-xs text-green-400 font-mono leading-relaxed">"${fullSurvive}"</p>
+  </div>`}
+</div>
+
+${info.attrs.length ? `
+<!-- ── Traits added ──────────────────────────────────── -->
+<div>
+  <h3 class="text-xs font-semibold text-gray-500 uppercase tracking-wider mb-2">이 클래스에서 추가된 traits</h3>
+  <div class="space-y-1">
+    ${info.attrs.map((a, i) => `
+      <div class="anim-item text-xs text-gray-300 bg-gray-800 border border-gray-700 px-3 py-1.5 rounded font-mono" style="--i:${i}">
+        + ${a}
+      </div>`).join("")}
+  </div>
+</div>` : ""}
+
+${info.enc ? `
+<!-- ── show_encyclopedia_info() output ───────────────── -->
+<div>
+  <h3 class="text-xs font-semibold text-gray-500 uppercase tracking-wider mb-2">
+    show_encyclopedia_info() 실행 결과
+    <span class="ml-1 bg-amber-900 border border-amber-700 text-amber-300 px-1.5 py-0.5 rounded-full">@Override</span>
+  </h3>
+  <div class="bg-gray-950 rounded-lg p-3.5 border border-gray-800 font-mono text-xs space-y-1 leading-relaxed">
+    <p class="text-yellow-400 font-bold">=== [${data.name}] 도감 정보 ===</p>
+    ${info.enc.traits.map((t, i) => `
+      <p class="anim-item text-gray-400" style="--i:${i}">  - ${t}</p>`).join("")}
+    <p class="text-cyan-400 mt-2 leading-relaxed">  생존 전략: <span class="text-gray-300">${fullSurvive}</span></p>
+    <p class="text-pink-400">  특이사항: <span class="text-gray-200">${info.enc.special}</span></p>
+  </div>
+</div>` : ""}
+`;
+}
+</script>
+</body>
+</html>
